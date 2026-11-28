@@ -1,11 +1,12 @@
 import asyncio
 import logging
 import re
-from pathlib import Path
+from html import escape
 
-from aiogram import Bot, Dispatcher, F, types
+from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
-from aiogram.enums import ParseMode
+from aiogram.enums import ChatType, ParseMode
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -15,6 +16,7 @@ from aiogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
+    ReplyParameters,
 )
 
 import config
@@ -27,6 +29,7 @@ bot = Bot(
     default=DefaultBotProperties(parse_mode=ParseMode.HTML)
 )
 dp = Dispatcher(storage=MemoryStorage())
+ADMIN_MESSAGE_TITLE = "📩 НОВОЕ СООБЩЕНИЕ В БОТЕ @tokazakhstan_bot!"
 
 
 # ===================== FSM СОСТОЯНИЯ =====================
@@ -49,6 +52,7 @@ def get_main_menu_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="🏛 О юридической компании", url=config.COMPANY_URL),
         ],
         [InlineKeyboardButton(text="📢 Запрос по рекламе", callback_data="menu_ad_info")],
+        [InlineKeyboardButton(text="💬 Написать администратору", callback_data="write_to_admin")],
     ]
     return InlineKeyboardMarkup(inline_keyboard=keyboard)
 
@@ -250,103 +254,90 @@ async def start_ad_input(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
 
 
-# ===================== ОТВЕТ ОЛЕСИ ЧЕРЕЗ РЕПЛАЙ =====================
+@dp.callback_query(F.data == "write_to_admin", F.message.chat.type == ChatType.PRIVATE)
+async def write_to_admin(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await callback.message.edit_text(
+        "💬 Напишите сообщение администратору прямо в этом чате. "
+        "При необходимости прикрепите фото, документ или голосовое сообщение.",
+        reply_markup=get_cancel_ad_keyboard(),
+    )
+    await callback.answer()
 
-@dp.message(F.chat.id == config.ADMIN_ID, F.reply_to_message)
+
+# ===================== ПЕРЕПИСКА С АДМИНИСТРАТОРОМ =====================
+
+@dp.message(F.chat.type == ChatType.PRIVATE, F.from_user.id == config.ADMIN_ID, F.reply_to_message)
 async def process_admin_reply(message: Message):
-    """Олеся отвечает на сообщение бота реплаем -> бот доставляет ответ клиенту"""
-    reply_text = message.reply_to_message.text or message.reply_to_message.caption or ""
-    match = re.search(r"#user_(\d+)", reply_text)
-
-    if not match:
-        return  # Не наше служебное сообщение
+    original = message.reply_to_message
+    original_text = original.text or original.caption or ""
+    match = re.fullmatch(r"#user_([1-9][0-9]*)", original_text.rstrip().rsplit("\n", 1)[-1])
+    if (
+        not original.from_user
+        or original.from_user.id != bot.id
+        or not original_text.startswith(ADMIN_MESSAGE_TITLE + "\n")
+        or not match
+    ):
+        await message.answer("Чтобы ответить пользователю, нажмите «Ответить» на уведомлении «НОВОЕ СООБЩЕНИЕ».")
+        return
 
     target_user_id = int(match.group(1))
-
     try:
-        user_reply_text = (
-            "💬 <b>Ответ от Олеси («Едем в Казахстан»):</b>\n\n"
-            f"{message.text or ''}\n\n"
-            "────────────────────────\n"
-            "<i>(Вы можете написать ответное сообщение прямо сюда)</i>"
+        await message.copy_to(chat_id=target_user_id)
+    except TelegramAPIError:
+        logger.exception("Ошибка при доставке ответа пользователю %s", target_user_id)
+        await message.answer(
+            "❌ Ответ не доставлен. Проверьте, что пользователь может получать сообщения бота, "
+            "или повторите отправку в другом формате."
         )
-        if message.photo:
-            await bot.send_photo(
-                chat_id=target_user_id,
-                photo=message.photo[-1].file_id,
-                caption=user_reply_text
-            )
-        elif message.document:
-            await bot.send_document(
-                chat_id=target_user_id,
-                document=message.document.file_id,
-                caption=user_reply_text
-            )
-        else:
-            await bot.send_message(chat_id=target_user_id, text=user_reply_text)
+        return
 
-        await message.reply("✅ <b>Ответ успешно доставлен пользователю в чат бота!</b>")
-    except Exception as e:
-        logger.error(f"Ошибка при доставке ответа пользователю {target_user_id}: {e}")
-        await message.reply(f"❌ Не удалось доставить сообщение (возможно, пользователь заблокировал бота). Ошибка: {e}")
+    await message.reply("✅ Ответ доставлен пользователю в чат бота.")
 
 
-# ===================== ПЕРЕСЫЛКА ЛЮБЫХ СООБЩЕНИЙ ПОЛЬЗОВАТЕЛЕЙ =====================
-
-@dp.message(F.chat.id != config.ADMIN_ID)
+@dp.message(F.chat.type == ChatType.PRIVATE, F.from_user)
 async def handle_any_user_message(message: Message, state: FSMContext):
-    """Пересылает ЛЮБОЕ сообщение пользователя Олесе, даже если он не нажимал кнопку рекламы"""
-    await state.clear()
+    """Доставляет входящие сообщения администратору и подтверждает успешную отправку."""
+    if not config.ADMIN_ID:
+        logger.warning("ADMIN_ID не настроен")
+        await message.answer("❌ Сообщение не доставлено. Попробуйте позже.")
+        return
 
-    user_info = f"@{message.from_user.username}" if message.from_user.username else "без username"
-    user_name = message.from_user.full_name
-    user_id = message.from_user.id
-    content_text = message.text or message.caption or "<i>[Вложение без текста]</i>"
-
-    # Ответ пользователю
-    await message.answer(
-        "✅ <b>Спасибо! Ваше сообщение принято и передано Олесе.</b>\n\n"
-        "Она ответит вам прямо в этом чате в ближайшее рабочее время.",
-        reply_markup=get_main_menu_keyboard()
+    user = message.from_user
+    user_name = escape(user.full_name)
+    user_info = f"@{escape(user.username)}" if user.username else "без username"
+    admin_header = (
+        f"<b>{ADMIN_MESSAGE_TITLE}</b>\n\n"
+        f"👤 <b>От:</b> {user_name} ({user_info})\n"
+        f"🆔 <b>ID:</b> <code>{user.id}</code>\n\n"
+        "Чтобы ответить пользователю, нажмите «Ответить» на этом уведомлении.\n"
+        f"#user_{user.id}"
     )
-
-    # Уведомление Олесе
-    if config.ADMIN_ID:
-        admin_header = (
-            "📩 <b>НОВОЕ СООБЩЕНИЕ В БОТЕ @tokazakhstan_bot!</b>\n\n"
-            f"👤 <b>От:</b> {user_name} ({user_info})\n"
-            f"🆔 <b>ID:</b> <code>{user_id}</code>\n\n"
-            f"<b>Текст сообщения:</b>\n{content_text}\n\n"
-            "────────────────────────\n"
-            "💡 <i>Чтобы ответить человеку прямо в бот, просто нажмите «Ответить / Reply» на это сообщение!</i>\n"
-            f"#user_{user_id}"
+    try:
+        copied = await message.copy_to(chat_id=config.ADMIN_ID)
+        await bot.send_message(
+            chat_id=config.ADMIN_ID,
+            text=admin_header,
+            reply_parameters=ReplyParameters(message_id=copied.message_id),
         )
-        try:
-            if message.photo:
-                await bot.send_photo(
-                    chat_id=config.ADMIN_ID,
-                    photo=message.photo[-1].file_id,
-                    caption=admin_header
-                )
-            elif message.document:
-                await bot.send_document(
-                    chat_id=config.ADMIN_ID,
-                    document=message.document.file_id,
-                    caption=admin_header
-                )
-            else:
-                await bot.send_message(chat_id=config.ADMIN_ID, text=admin_header)
-        except Exception as e:
-            logger.error(f"Не удалось отправить уведомление админу: {e}")
-    else:
-        logger.warning("ADMIN_ID не настроен! Сообщение не может быть доставлено.")
+    except TelegramAPIError:
+        logger.exception("Не удалось доставить сообщение администратору")
+        await message.answer("❌ Сообщение не доставлено полностью. Попробуйте отправить его ещё раз.")
+        return
+
+    await state.clear()
+    await message.answer(
+        "✅ <b>Спасибо! Ваше сообщение передано Олесе.</b>\n\n"
+        "Она ответит вам прямо в этом чате в ближайшее рабочее время.",
+        reply_markup=get_main_menu_keyboard(),
+    )
 
 
 # ===================== ЗАПУСК =====================
 
 async def main():
     logger.info("Запуск бота «Пограничник» (@tokazakhstan_bot)...")
-    await bot.delete_webhook(drop_pending_updates=True)
+    await bot.delete_webhook()
     await dp.start_polling(bot)
 
 
