@@ -4,7 +4,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Токен бота @tokazakhstan_bot (Пограничник)
-BOT_TOKEN = os.getenv("BOT_TOKEN", "6386091051:AAEQDzPLG9xq_d59UiI1-umjhJ9CT7cBthA")
+BOT_TOKEN = os.environ["BOT_TOKEN"]
 
 # Числовой Telegram ID Олеси (по умолчанию прошит ваш ID 211166360)
 ADMIN_ID = int(os.getenv("ADMIN_ID", "211166360"))
