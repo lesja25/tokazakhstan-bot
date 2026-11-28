@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 import logging
 import re
 from html import escape
@@ -6,13 +7,14 @@ from html import escape
 from aiogram import Bot, Dispatcher, F
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ChatType, ParseMode
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import (
     CallbackQuery,
+    ErrorEvent,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
@@ -20,15 +22,18 @@ from aiogram.types import (
 )
 
 import config
+from bot_security import IntakeLimit, reply_signature, start_polling
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+logging.getLogger("aiogram.event").setLevel(logging.CRITICAL)
 
 bot = Bot(
     token=config.BOT_TOKEN,
     default=DefaultBotProperties(parse_mode=ParseMode.HTML)
 )
 dp = Dispatcher(storage=MemoryStorage())
+intake_limit = IntakeLimit()
 ADMIN_MESSAGE_TITLE = "📩 НОВОЕ СООБЩЕНИЕ В БОТЕ @tokazakhstan_bot!"
 
 
@@ -181,14 +186,14 @@ AD_INFO_TEXT = (
 
 # ===================== ОБРАБОТЧИКИ КОМАНД =====================
 
-@dp.message(CommandStart())
+@dp.message(CommandStart(), F.chat.type == ChatType.PRIVATE)
 async def cmd_start(message: Message, state: FSMContext):
     """Стартовое меню"""
     await state.clear()
     await message.answer(WELCOME_TEXT, reply_markup=get_main_menu_keyboard())
 
 
-@dp.message(Command("id", "myid"))
+@dp.message(Command("id", "myid"), F.chat.type == ChatType.PRIVATE)
 async def cmd_get_id(message: Message):
     """Помогает узнать свой Telegram ID"""
     await message.answer(
@@ -196,20 +201,20 @@ async def cmd_get_id(message: Message):
     )
 
 
-@dp.callback_query(F.data == "back_to_main")
+@dp.callback_query(F.message.chat.type == ChatType.PRIVATE, F.data == "back_to_main")
 async def callback_back_to_main(callback: CallbackQuery, state: FSMContext):
     """Возврат в главное меню"""
     await state.clear()
     try:
         await callback.message.edit_text(WELCOME_TEXT, reply_markup=get_main_menu_keyboard())
-    except Exception:
+    except TelegramBadRequest:
         await callback.message.answer(WELCOME_TEXT, reply_markup=get_main_menu_keyboard())
     await callback.answer()
 
 
 # ===================== РАЗДЕЛ: КОНСУЛЬТАЦИИ =====================
 
-@dp.callback_query(F.data == "menu_consultation")
+@dp.callback_query(F.message.chat.type == ChatType.PRIVATE, F.data == "menu_consultation")
 async def show_consultation(callback: CallbackQuery):
     await callback.message.edit_text(CONSULTATION_TEXT, reply_markup=get_consultation_keyboard())
     await callback.answer()
@@ -217,7 +222,7 @@ async def show_consultation(callback: CallbackQuery):
 
 # ===================== РАЗДЕЛ: МИГРАЦИОННЫЕ УСЛУГИ =====================
 
-@dp.callback_query(F.data == "menu_migration_services")
+@dp.callback_query(F.message.chat.type == ChatType.PRIVATE, F.data == "menu_migration_services")
 async def show_migration_services(callback: CallbackQuery):
     await callback.message.edit_text(MIGRATION_SERVICES_TEXT, reply_markup=get_migration_services_keyboard())
     await callback.answer()
@@ -225,7 +230,7 @@ async def show_migration_services(callback: CallbackQuery):
 
 # ===================== РАЗДЕЛ: ГАЙД ПО ПЕРЕЕЗДУ =====================
 
-@dp.callback_query(F.data == "menu_guide")
+@dp.callback_query(F.message.chat.type == ChatType.PRIVATE, F.data == "menu_guide")
 async def show_guide(callback: CallbackQuery):
     await callback.message.edit_text(GUIDE_TEXT, reply_markup=get_guide_keyboard())
     await callback.answer()
@@ -233,7 +238,7 @@ async def show_guide(callback: CallbackQuery):
 
 # ===================== РАЗДЕЛ: РЕКЛАМА (ИНФО) =====================
 
-@dp.callback_query(F.data == "menu_ad_info")
+@dp.callback_query(F.message.chat.type == ChatType.PRIVATE, F.data == "menu_ad_info")
 async def show_ad_info(callback: CallbackQuery, state: FSMContext):
     """Экран с условиями рекламы"""
     await state.clear()
@@ -241,7 +246,7 @@ async def show_ad_info(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
 
 
-@dp.callback_query(F.data == "start_ad_input")
+@dp.callback_query(F.message.chat.type == ChatType.PRIVATE, F.data == "start_ad_input")
 async def start_ad_input(callback: CallbackQuery, state: FSMContext):
     """Переход к вводу рекламного поста"""
     await state.set_state(AdRequestState.waiting_for_message)
@@ -270,13 +275,20 @@ async def write_to_admin(callback: CallbackQuery, state: FSMContext):
 @dp.message(F.chat.type == ChatType.PRIVATE, F.from_user.id == config.ADMIN_ID, F.reply_to_message)
 async def process_admin_reply(message: Message):
     original = message.reply_to_message
-    original_text = original.text or original.caption or ""
-    match = re.fullmatch(r"#user_([1-9][0-9]*)", original_text.rstrip().rsplit("\n", 1)[-1])
+    original_text = original.text or ""
+    match = re.fullmatch(
+        r"#user_([1-9][0-9]{0,15}) ([0-9a-f]{64})",
+        original_text.rstrip().rsplit("\n", 1)[-1],
+    )
     if (
         not original.from_user
         or original.from_user.id != bot.id
         or not original_text.startswith(ADMIN_MESSAGE_TITLE + "\n")
+        or original.chat.id != config.ADMIN_ID
         or not match
+        or not hmac.compare_digest(
+            match[2], reply_signature(config.BOT_TOKEN, config.ADMIN_ID, int(match[1]))
+        )
     ):
         await message.answer("Чтобы ответить пользователю, нажмите «Ответить» на уведомлении «НОВОЕ СООБЩЕНИЕ».")
         return
@@ -284,8 +296,8 @@ async def process_admin_reply(message: Message):
     target_user_id = int(match.group(1))
     try:
         await message.copy_to(chat_id=target_user_id)
-    except TelegramAPIError:
-        logger.exception("Ошибка при доставке ответа пользователю %s", target_user_id)
+    except TelegramAPIError as error:
+        logger.warning("Ошибка доставки ответа: %s", type(error).__name__)
         await message.answer(
             "❌ Ответ не доставлен. Проверьте, что пользователь может получать сообщения бота, "
             "или повторите отправку в другом формате."
@@ -298,12 +310,12 @@ async def process_admin_reply(message: Message):
 @dp.message(F.chat.type == ChatType.PRIVATE, F.from_user)
 async def handle_any_user_message(message: Message, state: FSMContext):
     """Доставляет входящие сообщения администратору и подтверждает успешную отправку."""
-    if not config.ADMIN_ID:
-        logger.warning("ADMIN_ID не настроен")
-        await message.answer("❌ Сообщение не доставлено. Попробуйте позже.")
-        return
-
     user = message.from_user
+    if user.id == config.ADMIN_ID:
+        await message.answer("Для ответа пользователю ответьте на уведомление о его обращении.")
+        return
+    if not intake_limit.allow(user.id):
+        return
     user_name = escape(user.full_name)
     user_info = f"@{escape(user.username)}" if user.username else "без username"
     admin_header = (
@@ -311,7 +323,7 @@ async def handle_any_user_message(message: Message, state: FSMContext):
         f"👤 <b>От:</b> {user_name} ({user_info})\n"
         f"🆔 <b>ID:</b> <code>{user.id}</code>\n\n"
         "Чтобы ответить пользователю, нажмите «Ответить» на этом уведомлении.\n"
-        f"#user_{user.id}"
+        f"#user_{user.id} {reply_signature(config.BOT_TOKEN, config.ADMIN_ID, user.id)}"
     )
     try:
         copied = await message.copy_to(chat_id=config.ADMIN_ID)
@@ -320,8 +332,8 @@ async def handle_any_user_message(message: Message, state: FSMContext):
             text=admin_header,
             reply_parameters=ReplyParameters(message_id=copied.message_id),
         )
-    except TelegramAPIError:
-        logger.exception("Не удалось доставить сообщение администратору")
+    except TelegramAPIError as error:
+        logger.warning("Ошибка доставки обращения: %s", type(error).__name__)
         await message.answer("❌ Сообщение не доставлено полностью. Попробуйте отправить его ещё раз.")
         return
 
@@ -335,10 +347,15 @@ async def handle_any_user_message(message: Message, state: FSMContext):
 
 # ===================== ЗАПУСК =====================
 
+@dp.errors()
+async def log_update_error(event: ErrorEvent) -> bool:
+    logger.error("Ошибка обработки обновления: %s", type(event.exception).__name__)
+    return True
+
+
 async def main():
     logger.info("Запуск бота «Пограничник» (@tokazakhstan_bot)...")
-    await bot.delete_webhook()
-    await dp.start_polling(bot)
+    await start_polling(bot, dp, "tokazakhstan_bot", logger)
 
 
 if __name__ == "__main__":
