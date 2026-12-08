@@ -9,8 +9,6 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ChatType, ParseMode
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandStart
-from aiogram.fsm.context import FSMContext
-from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import (
     CallbackQuery,
@@ -36,162 +34,165 @@ dp = Dispatcher(storage=MemoryStorage())
 intake_limit = IntakeLimit()
 ADMIN_MESSAGE_TITLE = "📩 НОВОЕ СООБЩЕНИЕ В БОТЕ @tokazakhstan_bot!"
 
-
-# ===================== FSM СОСТОЯНИЯ =====================
-
-class AdRequestState(StatesGroup):
-    waiting_for_message = State()
-
-
-# ===================== КЛАВИАТУРЫ =====================
-
-def get_main_menu_keyboard() -> InlineKeyboardMarkup:
-    """Главное меню бота @tokazakhstan_bot («Пограничник» РК)"""
-    keyboard = [
-        [InlineKeyboardButton(text="🗓 Запись на юридическую консультацию", callback_data="menu_consultation")],
-        [InlineKeyboardButton(text="🏢 Миграционные услуги: РВП, ВНЖ, ТОО и др.", callback_data="menu_migration_services")],
-        [InlineKeyboardButton(text="📖 Гайд по переезду в Казахстан", callback_data="menu_guide")],
-        [InlineKeyboardButton(text="⭐ Отзывы", url=config.REVIEWS_URL)],
+SCREENS = {
+    "back_to_main": [
+        "Здравствуйте! Рада приветствовать вас! 🇰🇿\n\nЯ — Олеся Аблёзгова, кандидат юридических наук, учредитель Правового агентства «РЕАКЦИЯ» и автор экспертного канала о релокации «Едем в Казахстан».\n\nС помощью бота вы сможете:\n• Записаться на юридическую консультацию;\n• Заказать сопровождение по миграционным услугам (РВП, ВНЖ, ТОО, др.);\n• Приобрести Гайд по переезду в Казахстан;\n• Обратиться по поводу размещения рекламы в канале «Едем в Казахстан».\n\nВыберите нужный раздел в меню ниже 👇",
         [
-            InlineKeyboardButton(text="👩‍💼 Обо мне", url=config.ABOUT_URL),
-            InlineKeyboardButton(text="🏛 О юридической компании", url=config.COMPANY_URL),
-        ],
-        [InlineKeyboardButton(text="📢 Запрос по рекламе", callback_data="menu_ad_info")],
-        [InlineKeyboardButton(text="💬 Написать администратору", callback_data="write_to_admin")],
+            [
+                "🗓 Запись на юридическую консультацию",
+                "menu_consultation"
+            ],
+            [
+                "🏢 Миграционные услуги",
+                "menu_migration_services"
+            ],
+            [
+                "📖 Гайд по переезду в Казахстан",
+                "menu_guide"
+            ],
+            [
+                "⭐ Отзывы",
+                "https://t.me/tokazakhstan_2022/3317"
+            ],
+            [
+                "👩‍💼 Обо мне",
+                "menu_about"
+            ],
+            [
+                "🏛 О юридической компании",
+                "https://reaction64.ru"
+            ],
+            [
+                "📢 Запрос по рекламе",
+                "menu_ad_info"
+            ]
+        ]
+    ],
+    "menu_consultation": [
+        "⚖️ Юридическая консультация Олеси Аблёзговой\n\nКонсультации проводит кандидат юридических наук, специалист по релокации и международному частному праву.\n\nСтоимость юридической консультации:\n\n✔️ для физических лиц по гражданским делам по российскому праву — от 5 000 рублей;\n\n✔️ для физических лиц по налоговым, банковским вопросам; воинскому учёту; легализации в Казахстане (оформление РВП, ВНЖ) — от 7 000 рублей;\n\n✔️ комплексная консультация по релокации (стратегия переезда, налоги, имущество, открытие бизнеса, легализация) — от 10 000 рублей;\n\n✔️ консультации по коммерческим вопросам, иностранному праву, для юридических лиц — от 15 000 рублей.\n\n━━━━━━━━━━━━━━━━━━━━━\nПорядок оказания услуги:\n✔️ согласование времени;\n✔️ оплата консультации;\n✔️ консультация в режиме телефонного разговора или видеосвязи (по вашем выбору).\n\nТакже возможна экспресс-консультация:\n✔️ вопросы голосовым сообщением (до 10 минут) или текстом;\n✔️ оплата услуги;\n✔️ ответ голосовым сообщением (до 15 минут) в течение 1–3 часов в рабочие дни.\nСтоимость экспресс-консультации: 3 000 рублей.\n\n━━━━━━━━━━━━━━━━━━━━━\nПросьба уточнить ваш вопрос перед выбором. Для некоторых ситуаций возможна только индивидуальная консультация (налоговые вопросы, семейные споры и др).\n\nПеред консультацией по релокации, а также по налоговым и банковским вопросам, необходим примерный список ваших вопросов и краткое описание ситуации.\n\nВ ходе консультации вы получите правовую оценку ситуации и информацию о необходимых дальнейших действиях.\n\nДля записи на консультацию или уточнения стоимости направьте краткое описание вашей ситуации 👇",
+        [
+            [
+                "💬 Написать юристу",
+                "contact"
+            ],
+            [
+                "ℹ️ Подробнее о комплексной консультации по релокации",
+                "https://reaction64.ru/relocation_kz"
+            ],
+            [
+                "⬅️ Главное меню",
+                "back_to_main"
+            ]
+        ]
+    ],
+    "menu_migration_services": [
+        "МИГРАЦИОННЫЕ УСЛУГИ:\n\n✔️ РВП — сопровождение получения разрешения на временное проживание. Срок действия — 1 год, с возможностью продления.\n\n✔️ Сопровождение процедуры получения ВНЖ;\n\n✔️ Сопровождение получения уведомления о прибытии, регистрации по месту пребывания;\n\n✔️ Сопровождение открытия ТОО;\n\n✔️ Сопровождение открытия банковских карт СНГ.",
+        [
+            [
+                "💬 Запросить услугу",
+                "https://t.me/kz_konsalting"
+            ],
+            [
+                "⬅️ Главное меню",
+                "back_to_main"
+            ]
+        ]
+    ],
+    "menu_guide": [
+        "📖 ГАЙД ПО ПЕРЕЕЗДУ В КАЗАХСТАН:\n\n✔️ пошаговый ЮРИДИЧЕСКИЙ путеводитель;\n✔️ 30+ страниц исключительно важной, актуальной и необходимой информации, которая позволит вам спокойно переехать в Казахстан;\n✔️ четкий план: с чего начинать дома, куда бежать и что делать по приезду;\n✔️ разобраны все необходимые для обустройства нюансы: документы, апостили, доверенности, деньги, животные, авто, выезд, ИИН, ЦОНы, ЭЦП, SIM-карты, телефоны, банки, жилье, работа, регистрация, РВП, ВНЖ.\n\n⚠️ Ограничения использования: гайд создан для граждан России по законодательству России и Казахстана.\nРелокацию из других стран обсуждаем в рамках индивидуальной консультации.\n\n━━━━━━━━━━━━━━━━━━━━━\nКак это работает:\n✔️ оплата любой картой (через официальное приложение Telegram);\n✔️ получение доступа к pdf-файлу;\n✔️ внимательное изучение;\n✔️ переезд в Казахстан.",
+        [
+            [
+                "ℹ️ Подробнее о гайде",
+                "https://reaction64.ru/relocation_kz_guide"
+            ],
+            [
+                "💳 КУПИТЬ ГАЙД",
+                "https://web.tribute.tg/p/E1i"
+            ],
+            [
+                "⬅️ Главное меню",
+                "back_to_main"
+            ]
+        ]
+    ],
+    "menu_about": [
+        "👩‍💼 Автор блога: Олеся Аблёзгова\n\n• Кандидат юридических наук, соучредитель Правового агентства “РЕАКЦИЯ”;\n• Более 20 лет успешной юридической практики;\n\n• Специализация в области миграции, международного частного и гражданского права.\n• Эксперт и спикер в СМИ;\n• Реальные судебные дела как на территории России, так и на территории Республики Казахстан.",
+        [
+            [
+                "Подробнее обо мне на сайте компании",
+                "https://reaction64.ru/department"
+            ],
+            [
+                "Интервью и публикации в СМИ",
+                "https://reaction64.ru/smi"
+            ],
+            [
+                "⬅️ Главное меню",
+                "back_to_main"
+            ]
+        ]
+    ],
+    "menu_ad_info": [
+        "📢 Размещение рекламы в канале «Едем в Казахстан» и чате «Переезд в Казахстан»\n\nДля определения возможности и стоимости размещения рекламного поста, предварительно просим направить информацию о вашей рекламе:\n\n• Примерный текст поста с информацией о рекламируемых товарах, услугах или канале;\n• Желаемую площадку (канал или чат) и примерные даты публикации.\n\n⚠️ Обратите внимание: без информации о предмете рекламы заявки не рассматриваются.\n\nНажмите кнопку ниже, чтобы направить материалы 👇",
+        [
+            [
+                "✍️ Направить запрос на рекламу",
+                "start_ad_input"
+            ],
+            [
+                "⬅️ Главное меню",
+                "back_to_main"
+            ]
+        ]
+    ],
+    "start_ad_input": [
+        "✍️ Отправьте текст вашего рекламного поста\n\nПришлите в ответном сообщении текст поста. Вы также можете прикрепить баннер или изображение к сообщению 👇",
+        [
+            [
+                "❌ Отмена",
+                "back_to_main"
+            ]
+        ]
     ]
-    return InlineKeyboardMarkup(inline_keyboard=keyboard)
+}
+DELIVERED = "✅ Спасибо! Ваше сообщение направлено.\nМы ответим вам в этом чате в ближайшее рабочее время."
+REPLY_TITLE = "💬 Ответ («Едем в Казахстан»):"
+REPLY_FOOTER = "────────────────────────\n(Вы можете написать ответное сообщение прямо сюда)"
 
+CONTACT_URL = config.LAWYER_CONTACT_URL
 
-def get_consultation_keyboard() -> InlineKeyboardMarkup:
-    """Клавиатура раздела Консультации"""
-    keyboard = [
-        [InlineKeyboardButton(text="💬 Написать юристу", url=config.LAWYER_CONTACT_URL)],
-        [InlineKeyboardButton(text="ℹ️ Подробнее о комплексной консультации", url=config.CONSULTATION_MORE_URL)],
-        [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="back_to_main")],
-    ]
-    return InlineKeyboardMarkup(inline_keyboard=keyboard)
+def keyboard(screen):
+    rows = []
+    for label, target in SCREENS[screen][1]:
+        if target == "contact":
+            target = CONTACT_URL
+        action = {"url": target} if target.startswith("https://") else {"callback_data": target}
+        rows.append([InlineKeyboardButton(text=label, **action)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
-
-def get_migration_services_keyboard() -> InlineKeyboardMarkup:
-    """Клавиатура раздела Миграционные услуги"""
-    keyboard = [
-        [InlineKeyboardButton(text="💬 Запросить услугу", url=config.MIGRATION_CONTACT_URL)],
-        [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="back_to_main")],
-    ]
-    return InlineKeyboardMarkup(inline_keyboard=keyboard)
-
-
-def get_guide_keyboard() -> InlineKeyboardMarkup:
-    """Клавиатура раздела Гайд по переезду"""
-    keyboard = [
-        [InlineKeyboardButton(text="ℹ️ Подробнее о гайде", url=config.GUIDE_MORE_URL)],
-        [InlineKeyboardButton(text="💳 КУПИТЬ ГАЙД", url=config.GUIDE_BUY_URL)],
-        [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="back_to_main")],
-    ]
-    return InlineKeyboardMarkup(inline_keyboard=keyboard)
-
-
-def get_ad_info_keyboard() -> InlineKeyboardMarkup:
-    """Клавиатура экрана условий рекламы"""
-    keyboard = [
-        [InlineKeyboardButton(text="✍️ Направить запрос на рекламу", callback_data="start_ad_input")],
-        [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="back_to_main")],
-    ]
-    return InlineKeyboardMarkup(inline_keyboard=keyboard)
-
-
-def get_cancel_ad_keyboard() -> InlineKeyboardMarkup:
-    """Кнопка отмены при вводе рекламного поста"""
-    return InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="❌ Отмена", callback_data="back_to_main")]]
-    )
-
-
-# ===================== ТЕКСТЫ =====================
-
-WELCOME_TEXT = (
-    "<b>Здравствуйте! Рада приветствовать вас!</b> 🇰🇿\n\n"
-    "Я — <b>Олеся Аблёзгова</b>, кандидат юридических наук, учредитель Правового агентства <b>«РЕАКЦИЯ»</b> "
-    "и автор экспертного канала о релокации <b>«Едем в Казахстан»</b>.\n\n"
-    "С помощью бота «Пограничник» вы сможете:\n"
-    "• <b>Записаться на юридическую консультацию</b>;\n"
-    "• <b>Заказать миграционные услуги</b> (РВП, ВНЖ, ТОО, счета);\n"
-    "• <b>Приобрести Гайд по переезду в Казахстан</b>;\n"
-    "• <b>Обратиться по поводу размещения рекламы</b> в канале «Едем в Казахстан».\n\n"
-    "Выберите нужный раздел в меню ниже 👇"
-)
-
-CONSULTATION_TEXT = (
-    "<b>⚖️ Юридическая консультация Олеси Аблёзговой</b>\n\n"
-    "Консультации проводит кандидат юридических наук, специалист по релокации и международному частному праву.\n\n"
-    "<b>Стоимость юридической консультации:</b>\n\n"
-    "✔️ <b>для физических лиц по гражданским делам по российскому праву</b> — от 5 000 рублей;\n\n"
-    "✔️ <b>для физических лиц по налоговым, банковским вопросам; воинскому учёту; легализации в РК (оформление РВП, ВНЖ)</b> — от 7 000 рублей;\n\n"
-    "✔️ <b>комплексная консультация по релокации</b> (стратегия переезда, налоги, имущество, открытие бизнеса, легализация) — от 10 000 рублей;\n\n"
-    "✔️ <b>консультации по коммерческим вопросам, иностранному праву, для юридических лиц</b> — от 15 000 рублей.\n\n"
-    "━━━━━━━━━━━━━━━━━━━━━\n"
-    "<b>Порядок оказания услуги:</b>\n"
-    "✔️ согласование времени;\n"
-    "✔️ оплата консультации;\n"
-    "✔️ консультация в режиме телефонного разговора или видеосвязи (по вашему выбору).\n\n"
-    "<b>Также возможна экспресс-консультация:</b>\n"
-    "✔️ вопросы голосовым сообщением (до 10 минут) или текстом;\n"
-    "✔️ оплата услуги;\n"
-    "✔️ ответ голосовым сообщением (до 15 минут) в течение 1–3 часов в рабочие дни.\n"
-    "Стоимость экспресс-консультации: 3 000 рублей.\n\n"
-    "━━━━━━━━━━━━━━━━━━━━━\n"
-    "Просьба уточнить ваш вопрос перед выбором. Для некоторых ситуаций возможна только индивидуальная консультация (налоговые вопросы, семейные споры и др).\n\n"
-    "Перед консультацией по релокации, а также по налоговым и банковским вопросам, необходим примерный список ваших вопросов и краткое описание ситуации.\n\n"
-    "В ходе консультации вы получите правовую оценку ситуации и информацию о необходимых дальнейших действиях.\n\n"
-    "Для записи на консультацию или уточнения стоимости направьте краткое описание вашей ситуации 👇"
-)
-
-MIGRATION_SERVICES_TEXT = (
-    "<b>МИГРАЦИОННЫЕ УСЛУГИ:</b>\n\n"
-    "✔️ <b>РВП</b> — сопровождение получения разрешения на временное проживание. "
-    "Срок действия — 1 год, с возможностью продления.\n\n"
-    "✔️ <b>Сопровождение процедуры получения ВНЖ</b>;\n\n"
-    "✔️ <b>Сопровождение получения уведомления о прибытии</b>, регистрации по месту пребывания;\n\n"
-    "✔️ <b>Сопровождение открытия ТОО</b>;\n\n"
-    "✔️ <b>Сопровождение открытия банковских карт СНГ</b>.\n\n"
-    "Для запроса услуги или консультации нажмите кнопку ниже 👇"
-)
-
-GUIDE_TEXT = (
-    "<b>📖 ГАЙД ПО ПЕРЕЕЗДУ В КАЗАХСТАН:</b>\n\n"
-    "✔️ <b>пошаговый ЮРИДИЧЕСКИЙ путеводитель</b>;\n"
-    "✔️ <b>30+ страниц</b> исключительно важной, актуальной и необходимой информации, которая позволит вам спокойно переехать в Казахстан;\n"
-    "✔️ <b>четкий план</b>: с чего начинать дома, куда бежать и что делать по приезду;\n"
-    "✔️ <b>разобраны все необходимые для обустройства нюансы</b>: документы, апостили, доверенности, деньги, животные, авто, выезд, ИИН, ЦОНы, ЭЦП, SIM-карты, телефоны, банки, жилье, работа, регистрация, РВП, ВНЖ.\n\n"
-    "⚠️ <b>Ограничения использования:</b> гайд создан для граждан России по законодательству России и Казахстана.\n"
-    "<i>Релокацию из других стран обсуждаем в рамках индивидуальной консультации.</i>\n\n"
-    "━━━━━━━━━━━━━━━━━━━━━\n"
-    "<b>Как это работает:</b>\n"
-    "✔️ оплата любой картой (через официальное приложение Telegram);\n"
-    "✔️ получение доступа к pdf-файлу;\n"
-    "✔️ внимательное изучение;\n"
-    "✔️ переезд в Казахстан."
-)
-
-AD_INFO_TEXT = (
-    "<b>📢 Размещение рекламы в канале «Едем в Казахстан» и чате «Переезд в Казахстан»</b>\n\n"
-    "Для определения возможности и стоимости размещения рекламного поста, "
-    "предварительно просим направить информацию о вашей рекламе:\n\n"
-    "• <b>Примерный текст поста</b> со ссылками на рекламируемые товары, услуги или канал;\n"
-    "• <b>Желаемую площадку</b> (канал или чат) и примерные даты публикации.\n\n"
-    "⚠️ <i>Обратите внимание: без текста поста и ссылок на продукт заявки не рассматриваются.</i>\n\n"
-    "Нажмите кнопку ниже, чтобы направить материалы 👇"
-)
-
-
-# ===================== ОБРАБОТЧИКИ КОМАНД =====================
 
 @dp.message(CommandStart(), F.chat.type == ChatType.PRIVATE)
-async def cmd_start(message: Message, state: FSMContext):
-    """Стартовое меню"""
-    await state.clear()
-    await message.answer(WELCOME_TEXT, reply_markup=get_main_menu_keyboard())
+async def cmd_start(message: Message):
+    await message.answer(SCREENS["back_to_main"][0], reply_markup=keyboard("back_to_main"))
 
+
+@dp.callback_query(F.message.chat.type == ChatType.PRIVATE)
+async def navigate(callback: CallbackQuery):
+    screen = callback.data
+    if screen == "pending":
+        await callback.answer("Материал готовится к размещению.")
+        return
+    if screen not in SCREENS:
+        screen = "back_to_main"
+    await callback.answer()
+    text = SCREENS[screen][0]
+    markup = keyboard(screen)
+    if callback.message.text == text and callback.message.reply_markup == markup:
+        return
+    if callback.message.text:
+        await callback.message.edit_text(text, reply_markup=markup)
+    else:
+        await callback.message.answer(text, reply_markup=markup)
 
 @dp.message(Command("id", "myid"), F.chat.type == ChatType.PRIVATE)
 async def cmd_get_id(message: Message):
@@ -200,77 +201,6 @@ async def cmd_get_id(message: Message):
         f"Ваш числовой Telegram ID: <code>{message.from_user.id}</code>"
     )
 
-
-@dp.callback_query(F.message.chat.type == ChatType.PRIVATE, F.data == "back_to_main")
-async def callback_back_to_main(callback: CallbackQuery, state: FSMContext):
-    """Возврат в главное меню"""
-    await state.clear()
-    try:
-        await callback.message.edit_text(WELCOME_TEXT, reply_markup=get_main_menu_keyboard())
-    except TelegramBadRequest:
-        await callback.message.answer(WELCOME_TEXT, reply_markup=get_main_menu_keyboard())
-    await callback.answer()
-
-
-# ===================== РАЗДЕЛ: КОНСУЛЬТАЦИИ =====================
-
-@dp.callback_query(F.message.chat.type == ChatType.PRIVATE, F.data == "menu_consultation")
-async def show_consultation(callback: CallbackQuery):
-    await callback.message.edit_text(CONSULTATION_TEXT, reply_markup=get_consultation_keyboard())
-    await callback.answer()
-
-
-# ===================== РАЗДЕЛ: МИГРАЦИОННЫЕ УСЛУГИ =====================
-
-@dp.callback_query(F.message.chat.type == ChatType.PRIVATE, F.data == "menu_migration_services")
-async def show_migration_services(callback: CallbackQuery):
-    await callback.message.edit_text(MIGRATION_SERVICES_TEXT, reply_markup=get_migration_services_keyboard())
-    await callback.answer()
-
-
-# ===================== РАЗДЕЛ: ГАЙД ПО ПЕРЕЕЗДУ =====================
-
-@dp.callback_query(F.message.chat.type == ChatType.PRIVATE, F.data == "menu_guide")
-async def show_guide(callback: CallbackQuery):
-    await callback.message.edit_text(GUIDE_TEXT, reply_markup=get_guide_keyboard())
-    await callback.answer()
-
-
-# ===================== РАЗДЕЛ: РЕКЛАМА (ИНФО) =====================
-
-@dp.callback_query(F.message.chat.type == ChatType.PRIVATE, F.data == "menu_ad_info")
-async def show_ad_info(callback: CallbackQuery, state: FSMContext):
-    """Экран с условиями рекламы"""
-    await state.clear()
-    await callback.message.edit_text(AD_INFO_TEXT, reply_markup=get_ad_info_keyboard())
-    await callback.answer()
-
-
-@dp.callback_query(F.message.chat.type == ChatType.PRIVATE, F.data == "start_ad_input")
-async def start_ad_input(callback: CallbackQuery, state: FSMContext):
-    """Переход к вводу рекламного поста"""
-    await state.set_state(AdRequestState.waiting_for_message)
-    prompt_text = (
-        "✍️ <b>Отправьте текст вашего рекламного поста</b>\n\n"
-        "Пришлите в ответном сообщении текст поста со ссылками на рекламируемые товары или услуги. "
-        "Вы также можете прикрепить баннер или изображение к сообщению 👇"
-    )
-    await callback.message.edit_text(prompt_text, reply_markup=get_cancel_ad_keyboard())
-    await callback.answer()
-
-
-@dp.callback_query(F.data == "write_to_admin", F.message.chat.type == ChatType.PRIVATE)
-async def write_to_admin(callback: CallbackQuery, state: FSMContext):
-    await state.clear()
-    await callback.message.edit_text(
-        "💬 Напишите сообщение администратору прямо в этом чате. "
-        "При необходимости прикрепите фото, документ или голосовое сообщение.",
-        reply_markup=get_cancel_ad_keyboard(),
-    )
-    await callback.answer()
-
-
-# ===================== ПЕРЕПИСКА С АДМИНИСТРАТОРОМ =====================
 
 @dp.message(F.chat.type == ChatType.PRIVATE, F.from_user.id == config.ADMIN_ID, F.reply_to_message)
 async def process_admin_reply(message: Message):
@@ -295,7 +225,17 @@ async def process_admin_reply(message: Message):
 
     target_user_id = int(match.group(1))
     try:
-        await message.copy_to(chat_id=target_user_id)
+        body = message.text or message.caption or ""
+        formatted = f"{REPLY_TITLE}\n\n{body}\n{REPLY_FOOTER}"
+        size = len(formatted.encode("utf-16-le")) // 2
+        if message.text and size <= 4096:
+            await bot.send_message(target_user_id, formatted, parse_mode=None)
+        elif message.content_type in {"photo", "video", "document", "audio", "animation", "voice"} and size <= 1024:
+            await message.copy_to(target_user_id, caption=formatted, parse_mode=None)
+        else:
+            await bot.send_message(target_user_id, REPLY_TITLE, parse_mode=None)
+            await message.copy_to(target_user_id)
+            await bot.send_message(target_user_id, REPLY_FOOTER, parse_mode=None)
     except TelegramAPIError as error:
         logger.warning("Ошибка доставки ответа: %s", type(error).__name__)
         await message.answer(
@@ -308,7 +248,7 @@ async def process_admin_reply(message: Message):
 
 
 @dp.message(F.chat.type == ChatType.PRIVATE, F.from_user)
-async def handle_any_user_message(message: Message, state: FSMContext):
+async def handle_any_user_message(message: Message):
     """Доставляет входящие сообщения администратору и подтверждает успешную отправку."""
     user = message.from_user
     if user.id == config.ADMIN_ID:
@@ -337,12 +277,7 @@ async def handle_any_user_message(message: Message, state: FSMContext):
         await message.answer("❌ Сообщение не доставлено полностью. Попробуйте отправить его ещё раз.")
         return
 
-    await state.clear()
-    await message.answer(
-        "✅ <b>Спасибо! Ваше сообщение передано Олесе.</b>\n\n"
-        "Она ответит вам прямо в этом чате в ближайшее рабочее время.",
-        reply_markup=get_main_menu_keyboard(),
-    )
+    await message.answer(DELIVERED, reply_markup=keyboard("back_to_main"))
 
 
 # ===================== ЗАПУСК =====================
