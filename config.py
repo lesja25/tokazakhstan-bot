@@ -1,13 +1,14 @@
-import os
 from dotenv import load_dotenv
+
+from bot_security import required_admin_id, required_bot_token
 
 load_dotenv()
 
 # Токен бота @tokazakhstan_bot (Пограничник)
-BOT_TOKEN = os.environ["BOT_TOKEN"]
+BOT_TOKEN = required_bot_token()
 
-# Числовой Telegram ID Олеси (по умолчанию прошит ваш ID 211166360)
-ADMIN_ID = int(os.getenv("ADMIN_ID", "211166360"))
+# Числовой Telegram ID администратора из окружения
+ADMIN_ID = required_admin_id()
 
 # Ссылки из главного меню
 REVIEWS_URL = "https://t.me/tokazakhstan_2022/3317"
