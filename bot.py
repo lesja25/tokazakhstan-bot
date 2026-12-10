@@ -11,6 +11,7 @@ from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import (
+    BufferedInputFile,
     CallbackQuery,
     ErrorEvent,
     InlineKeyboardButton,
@@ -20,6 +21,8 @@ from aiogram.types import (
 )
 
 import config
+from analytics import Analytics
+import os
 from bot_security import IntakeLimit, reply_signature, start_polling
 
 logging.basicConfig(level=logging.INFO)
@@ -161,11 +164,100 @@ REPLY_FOOTER = "─────────────────────�
 
 CONTACT_URL = config.LAWYER_CONTACT_URL
 
-def keyboard(screen):
+DESTINATIONS = {f"{screen}_{index}": (CONTACT_URL if target == "contact" else target)
+                for screen, (_, buttons) in SCREENS.items()
+                for index, (_, target) in enumerate(buttons) if target == "contact" or target.startswith("https://")}
+analytics = Analytics(config.BOT_TOKEN, DESTINATIONS)
+EXCLUDED_IDS = {config.ADMIN_ID} | {
+    int(value) for value in os.getenv("ANALYTICS_EXCLUDE_IDS", "").split(",") if value.strip().isdigit()
+}
+
+
+def track(user_id, kind, detail="", source="direct"):
+    if user_id not in EXCLUDED_IDS:
+        analytics.record(user_id, kind, detail, source)
+
+
+def verified_customer(message):
+    original = message.reply_to_message
+    if not original or not original.from_user or original.from_user.id != bot.id or original.chat.id != config.ADMIN_ID:
+        return None
+    content = original.text or ""
+    if not content.startswith(ADMIN_MESSAGE_TITLE + "\n"):
+        return None
+    match = re.fullmatch(r"#user_([1-9][0-9]{0,15}) ([0-9a-f]{64})", content.rstrip().rsplit("\n", 1)[-1])
+    if not match or not hmac.compare_digest(match[2], reply_signature(config.BOT_TOKEN, config.ADMIN_ID, int(match[1]))):
+        return None
+    return int(match[1])
+
+
+@dp.message(Command("stats"), F.chat.type == ChatType.PRIVATE, F.from_user.id == config.ADMIN_ID)
+async def stats(message: Message):
+    period = (message.text or "").split()
+    period = period[1] if len(period) == 2 else "day"
+    try:
+        data = analytics.report(period)
+    except ValueError as error:
+        await message.answer(str(error))
+        return
+    counts = {kind: sum(row[2] for row in data["events"] if row[0] == kind)
+              for kind in ("start", "button", "section", "price", "contact", "application", "external")}
+    exposed, converted = analytics.price_conversion(period)
+    paid = data["paying"]
+    leads = counts["application"]
+    lines = [f"Статистика {period} (UTC)", f"Посетители: {data['users']} (новые {data['new']}, повторные {data['returning']})",
+             f"Запуски: {counts['start']}; кнопки: {counts['button']}; разделы: {counts['section']}",
+             f"Показ цены: {counts['price']} ({exposed} человек); обращения: {counts['contact']}; заявки: {leads}",
+             f"Внешние переходы: {counts['external']}; оплатили: {paid}",
+             f"Конверсия после цены: {converted / exposed * 100:.1f}%" if exposed else "Конверсия после цены: —",
+             "Выручка: " + (", ".join(f"{amount} {currency}" for currency, amount in sorted(data['revenue'].items())) or "0"),
+             "Источники: " + (", ".join(f"{source} {count}" for source, count in data["sources"]) or "—"),
+             "Команды: /stats day|week|month|all; /stats_csv [период]; /paid сумма валюта категория (ответом на уведомление клиента)"]
+    await message.answer("\n".join(lines))
+
+
+
+@dp.message(Command("stats_csv"), F.chat.type == ChatType.PRIVATE, F.from_user.id == config.ADMIN_ID)
+async def stats_csv(message: Message):
+    parts = (message.text or "").split()
+    period = parts[1] if len(parts) == 2 else "month"
+    try:
+        contents = analytics.csv(period)
+    except ValueError as error:
+        await message.answer(str(error))
+        return
+    await message.answer_document(BufferedInputFile(contents, filename=f"analytics-{period}.csv"))
+
+
+@dp.message(Command("backup"), F.chat.type == ChatType.PRIVATE, F.from_user.id == config.ADMIN_ID)
+async def backup_analytics(message: Message):
+    from datetime import datetime, timezone
+    filename = f"analytics-{datetime.now(timezone.utc):%Y-%m-%d}.sqlite"
+    await message.answer_document(BufferedInputFile(analytics.backup(), filename=filename))
+
+
+@dp.message(Command("paid"), F.chat.type == ChatType.PRIVATE, F.from_user.id == config.ADMIN_ID)
+async def paid(message: Message):
+    parts = (message.text or "").split()
+    user_id = verified_customer(message)
+    if len(parts) != 4 or user_id is None or user_id in EXCLUDED_IDS:
+        await message.answer("Ответьте на подлинное уведомление о клиенте: /paid 5000 RUB consultation. Категории: consultation, migration, documents, guide, advertising, other")
+        return
+    try:
+        analytics.paid(user_id, parts[1], parts[2].upper(), parts[3].lower(), message.reply_to_message.message_id)
+    except ValueError as error:
+        await message.answer(str(error))
+        return
+    await message.answer("Оплата учтена в статистике.")
+
+
+def keyboard(screen, user_id=None):
     rows = []
-    for label, target in SCREENS[screen][1]:
+    for index, (label, target) in enumerate(SCREENS[screen][1]):
         if target == "contact":
             target = CONTACT_URL
+        if user_id not in (None, *EXCLUDED_IDS) and (target.startswith("https://") or target == CONTACT_URL):
+            target = analytics.redirect_url(user_id, f"{screen}_{index}")
         action = {"url": target} if target.startswith("https://") else {"callback_data": target}
         rows.append([InlineKeyboardButton(text=label, **action)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -173,20 +265,27 @@ def keyboard(screen):
 
 @dp.message(CommandStart(), F.chat.type == ChatType.PRIVATE)
 async def cmd_start(message: Message):
-    await message.answer(SCREENS["back_to_main"][0], reply_markup=keyboard("back_to_main"))
+    await message.answer(SCREENS["back_to_main"][0], reply_markup=keyboard("back_to_main", message.from_user.id))
+    track(message.from_user.id, "start", source=(message.text or "").split(maxsplit=1)[1] if len((message.text or "").split(maxsplit=1)) == 2 else "direct")
 
 
 @dp.callback_query(F.message.chat.type == ChatType.PRIVATE)
 async def navigate(callback: CallbackQuery):
     screen = callback.data
     if screen == "pending":
+        track(callback.from_user.id, "button", "pending")
         await callback.answer("Материал готовится к размещению.")
         return
     if screen not in SCREENS:
         screen = "back_to_main"
     await callback.answer()
     text = SCREENS[screen][0]
-    markup = keyboard(screen)
+    markup = keyboard(screen, callback.from_user.id)
+    track(callback.from_user.id, "button", screen)
+    if screen != "back_to_main":
+        track(callback.from_user.id, "section", screen)
+    if screen == "menu_consultation":
+        track(callback.from_user.id, "price", screen)
     if callback.message.text == text and callback.message.reply_markup == markup:
         return
     if callback.message.text:
@@ -277,7 +376,8 @@ async def handle_any_user_message(message: Message):
         await message.answer("❌ Сообщение не доставлено полностью. Попробуйте отправить его ещё раз.")
         return
 
-    await message.answer(DELIVERED, reply_markup=keyboard("back_to_main"))
+    track(user.id, "application", "message")
+    await message.answer(DELIVERED, reply_markup=keyboard("back_to_main", user.id))
 
 
 # ===================== ЗАПУСК =====================
@@ -290,7 +390,12 @@ async def log_update_error(event: ErrorEvent) -> bool:
 
 async def main():
     logger.info("Запуск бота «Пограничник» (@tokazakhstan_bot)...")
-    await start_polling(bot, dp, "tokazakhstan_bot", logger)
+    redirect_server = await analytics.serve()
+    try:
+        await start_polling(bot, dp, "tokazakhstan_bot", logger)
+    finally:
+        if redirect_server:
+            await redirect_server.cleanup()
 
 
 if __name__ == "__main__":
