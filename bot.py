@@ -229,6 +229,13 @@ async def stats_csv(message: Message):
     await message.answer_document(BufferedInputFile(contents, filename=f"analytics-{period}.csv"))
 
 
+@dp.message(Command("backup"), F.chat.type == ChatType.PRIVATE, F.from_user.id == config.ADMIN_ID)
+async def backup_analytics(message: Message):
+    from datetime import datetime, timezone
+    filename = f"analytics-{datetime.now(timezone.utc):%Y-%m-%d}.sqlite"
+    await message.answer_document(BufferedInputFile(analytics.backup(), filename=filename))
+
+
 @dp.message(Command("paid"), F.chat.type == ChatType.PRIVATE, F.from_user.id == config.ADMIN_ID)
 async def paid(message: Message):
     parts = (message.text or "").split()

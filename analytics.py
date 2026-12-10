@@ -152,6 +152,12 @@ class Analytics:
             writer.writerow((period, "revenue", currency, amount, report["paying"]))
         return out.getvalue().encode("utf-8-sig")
 
+    def backup(self):
+        """Return a consistent SQLite snapshot for admin-initiated off-volume storage."""
+        with self.connect() as source, sqlite3.connect(":memory:") as snapshot:
+            source.backup(snapshot)
+            return snapshot.serialize()
+
     def redirect_url(self, user_id, destination_key):
         if not self.public_url or destination_key not in self.destinations:
             return self.destinations[destination_key]

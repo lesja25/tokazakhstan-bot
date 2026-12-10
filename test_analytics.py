@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -23,6 +24,10 @@ class AnalyticsTests(unittest.TestCase):
             self.assertEqual(reopened.price_conversion("all"), (1, 1))
             self.assertIn("payment_category,consultation_RUB", reopened.csv("all").decode("utf-8-sig"))
             self.assertNotIn("123", reopened.csv("all").decode("utf-8-sig"))
+            snapshot = reopened.backup()
+            with sqlite3.connect(":memory:") as restored:
+                restored.deserialize(snapshot)
+                self.assertEqual(restored.execute("SELECT COUNT(*) FROM payments").fetchone()[0], 1)
             data = (Path(directory) / "analytics.sqlite").read_bytes()
             self.assertNotIn(b"test-token", data)
             self.assertNotIn(b"telegram id", data)
