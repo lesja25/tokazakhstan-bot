@@ -112,7 +112,7 @@ SCREENS = {
             ],
             [
                 "КУПИТЬ ГАЙД",
-                "https://web.tribute.tg/p/E1i"
+                "https://web.tribute.tg/p/PIO"
             ],
             [
                 "⬅️ Главное меню",
