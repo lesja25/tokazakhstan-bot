@@ -24,4 +24,4 @@ MIGRATION_CONTACT_URL = "https://t.me/kz_konsalting"
 
 # Ссылки для раздела Гайд по переезду
 GUIDE_MORE_URL = "https://reaction64.ru/relocation_kz_guide"
-GUIDE_BUY_URL = "https://web.tribute.tg/p/E1i"
+GUIDE_BUY_URL = "https://web.tribute.tg/p/PIO"
